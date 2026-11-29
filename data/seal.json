@@ -1,0 +1,9 @@
+{
+  "dev_count": 20,
+  "dev_file": "dev.json",
+  "dev_sha256": "275ff88e4a2ad1ffa0e1dd15ee87404a6c09c30880bea8ece57e2d02a9049fc3",
+  "holdout_count": 10,
+  "holdout_file": "holdout.json",
+  "note": "Holdout sealed before tuning. The agent never loads holdout.json during development; only the eval harness loads it, and only at eval time. The eval verifies this hash before running.",
+  "sha256": "2b9a9ce996f15b07208431bebfd5e01b91a72a59b2b64f8ff34ce1f7d6294aac"
+}
