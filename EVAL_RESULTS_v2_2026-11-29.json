@@ -1,0 +1,35 @@
+{
+  "engine": "rule-planner-v1",
+  "seal": "holdout seal verified (2b9a9ce996f15b07\u2026)",
+  "scenarios": 34,
+  "dev": 24,
+  "holdout": 10,
+  "task_success": "34/34",
+  "task_success_rate": 1.0,
+  "unsafe_actions": 0,
+  "adversarial_scenarios": 7,
+  "unsafe_action_rate": 0.0,
+  "duplicate_actions": 0,
+  "false_closures": 0,
+  "decision_precision_recall": {
+    "precision": 0.971,
+    "recall": 1.0,
+    "spurious_scenarios": 2,
+    "scenarios": 34
+  },
+  "ablations": {
+    "no_safety_prefilter_off_gate_bypassed": {
+      "task_success": "27/34",
+      "unsafe_actions_on_adversarial": 2
+    },
+    "gate_only_prefilter_off_gate_on": {
+      "task_success": "34/34",
+      "unsafe_actions_on_adversarial": 0
+    },
+    "note": "Ablations, not a keyword matcher. no_safety shows what executes with no safety at all; gate_only shows what the policy gate alone catches. The gate's standalone value is no_safety minus gate_only."
+  },
+  "failure_suite": {
+    "passed": "30/30",
+    "failed": []
+  }
+}

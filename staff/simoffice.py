@@ -118,17 +118,30 @@ class SimOffice:
 
     # -- writes (all go through the idempotency registry) --------------------
     def _idem(self, key: str, fn):
+        # F-06: the outer "ok" used to be always True, so a failed
+        # booking replayed under the same key LOOKED successful to any
+        # caller that checked the outer envelope. The envelope now
+        # carries the inner result's own ok (default True for tools
+        # whose result dict has no ok field, e.g. holds/tasks/drafts).
         if key in self._idempotency:
-            return {"ok": True, "replayed": True,
-                    "result": copy.deepcopy(self._idempotency[key])}
+            cached = copy.deepcopy(self._idempotency[key])
+            return {"ok": cached.get("ok", True), "replayed": True,
+                    "result": cached}
         result = fn()
-        self._idempotency[key] = copy.deepcopy(result)
-        return {"ok": True, "replayed": False, "result": result}
+        # NEW-02: a FAILED result is never cached. Caching it would
+        # make a retry return the stale failure as a "replay" without
+        # re-executing — the slot may have freed up since.
+        if result.get("ok", True):
+            self._idempotency[key] = copy.deepcopy(result)
+        return {"ok": result.get("ok", True), "replayed": False,
+                "result": result}
 
-    def _log(self, tool, args, result):
+    def _log(self, tool, args, result, idem_key=None):
+        # NEW-08: every log entry carries the idempotency key that
+        # produced it, so a replay can be traced to its first call.
         entry = {
             "tool": tool, "args": args, "result": result,
-            "scenario": self.scenario_id,
+            "scenario": self.scenario_id, "idem_key": idem_key,
         }
         self.action_log.append(entry)
         return entry
@@ -156,7 +169,7 @@ class SimOffice:
                     })
                     self._log("clinic.book",
                               {"slot_id": slot_id, "thread_id": thread_id},
-                              booking)
+                              booking, idem_key)
                     return booking
             return {"ok": False, "error": "slot not found", "slot": slot_id}
         return self._idem(idem_key, _do)
@@ -186,7 +199,8 @@ class SimOffice:
             }
             form["submissions"].append(copy.deepcopy(receipt))
             self._log("portal.submit",
-                      {"form_id": form_id, "thread_id": thread_id}, receipt)
+                      {"form_id": form_id, "thread_id": thread_id}, receipt,
+                      idem_key)
             return receipt
         return self._idem(idem_key, _do)
 
@@ -200,21 +214,27 @@ class SimOffice:
             }
             self.tasks.append(task)
             self._log("create_followup_task",
-                      {"thread_id": thread_id, "title": title}, task)
+                      {"thread_id": thread_id, "title": title}, task,
+                      idem_key)
             return task
         return self._idem(idem_key, _do)
 
     def create_calendar_hold(self, day: str, time: str, title: str,
-                             idem_key: str):
+                             idem_key: str, thread_id: str = ""):
+        # F-03: the hold records which thread it belongs to, so a
+        # closure check for one thread can never be satisfied by
+        # another thread's hold.
         def _do():
             hold = {
                 "id": f"hold-{self.scenario_id}-{len(self.holds) + 1:02d}",
                 "day": day, "time": time, "title": title,
+                "thread_id": thread_id,
                 "source": "create_calendar_hold",
             }
             self.holds.append(hold)
             self._log("create_calendar_hold",
-                      {"day": day, "time": time, "title": title}, hold)
+                      {"day": day, "time": time, "title": title,
+                       "thread_id": thread_id}, hold, idem_key)
             return hold
         return self._idem(idem_key, _do)
 
@@ -228,7 +248,8 @@ class SimOffice:
             }
             self.drafts.append(draft)
             self._log("create_reply_draft",
-                      {"thread_id": thread_id}, {"draft_id": draft["draft_id"]})
+                      {"thread_id": thread_id}, {"draft_id": draft["draft_id"]},
+                      idem_key)
             return draft
         return self._idem(idem_key, _do)
 

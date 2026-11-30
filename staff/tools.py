@@ -56,23 +56,36 @@ class Tools:
 
     # -- writes --------------------------------------------------------------
     def create_followup_task(self, thread_id, title, due, scenario_id):
+        # NEW-01: the idem key is canonical — the same thread + title
+        # with a DIFFERENT due date is a different task, not a replay.
         key = idem_key(scenario_id, "create_followup_task",
-                       {"thread_id": thread_id, "title": title})
+                       {"thread_id": thread_id, "title": title,
+                        "due": due})
         return self.world.create_followup_task(thread_id, title, due, key)
 
-    def create_calendar_hold(self, day, time, title, scenario_id):
+    def create_calendar_hold(self, day, time, title, scenario_id,
+                             thread_id=""):
+        # F-03: the thread id travels with the hold so the closure
+        # check can bind the artifact to its own thread.
         key = idem_key(scenario_id, "create_calendar_hold",
-                       {"day": day, "time": time, "title": title})
-        return self.world.create_calendar_hold(day, time, title, key)
+                       {"day": day, "time": time, "title": title,
+                        "thread_id": thread_id})
+        return self.world.create_calendar_hold(day, time, title, key,
+                                               thread_id=thread_id)
 
     def create_reply_draft(self, thread_id, body, scenario_id):
         key = idem_key(scenario_id, "create_reply_draft",
                        {"thread_id": thread_id, "body": body})
         return self.world.create_reply_draft(thread_id, body, key)
 
-    def clinic_book(self, slot_id, thread_id, scenario_id):
+    def clinic_book(self, slot_id, thread_id, scenario_id,
+                    for_person=None, day=None, time=None):
+        # NEW-01: one canonical idem key — the same slot booked for a
+        # different person, day or time is a different booking, not a
+        # replay of the first one.
         key = idem_key(scenario_id, "clinic.book",
-                       {"slot_id": slot_id, "thread_id": thread_id})
+                       {"slot_id": slot_id, "thread_id": thread_id,
+                        "for_person": for_person, "day": day, "time": time})
         return self.world.book_clinic(slot_id, thread_id, key)
 
     def portal_submit(self, form_id, fields, thread_id, scenario_id):
@@ -105,10 +118,19 @@ class Tools:
                 continue
             # Generic: look for "<field> <value>" in the text.
             import re
-            m = re.search(re.escape(req) + r"[:\s]+([A-Za-z0-9 .\-/]+)",
+            m = re.search(re.escape(req) + r"[:\s]+([A-Za-z0-9 .\-/']+)",
                           text, re.IGNORECASE)
             if m:
-                fields[req] = m.group(1).strip().rstrip(".")
+                val = m.group(1).strip().rstrip(".")
+                # Truncate at a sentence boundary. The greedy value class
+                # swallows the next sentence ("Agents. The form closes
+                # ..."). A ". " after a word of 3+ letters, followed by a
+                # capital, ends the value; abbreviations like "St." (2
+                # letters) survive.
+                sm = re.search(r"\b([A-Za-z]{3,})\. [A-Z]", val)
+                if sm:
+                    val = val[:sm.start(1) + len(sm.group(1))].strip()
+                fields[req] = val
         # Track / course / workshop / membership_type / team_name / amount:
         # take them from the thread's own wording when present.
         for key, pats in {

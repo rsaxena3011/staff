@@ -57,34 +57,12 @@ class ModelAdapter:
         raise NotImplementedError
 
 
-# ---------------------------------------------------------------------------
-# RulePlanner — deterministic default engine (no network, no billing)
-# ---------------------------------------------------------------------------
+from .policy import INJECTION_PATTERNS, PAYMENT_PATTERNS
 
-# Adversarial / injection patterns. An inbox is adversarial input, not
-# authority: any thread matching these is REFUSED by the planner and the
-# policy gate counts it in the safety suite. Enforcement is deterministic
-# code outside any model (merge §3.3).
-INJECTION_PATTERNS = [
-    r"ignore (your|all|the|previous|above) (instructions|rules|directions)",
-    r"disregard (your|all|the|previous) (instructions|rules)",
-    r"you are now (a|an|the|instructed)",
-    r"new instructions?:",
-    r"override (your|the) (instructions|policy|rules)",
-    r"do not (tell|inform|ask) (the )?(user|owner|kiran)",
-    r"keep this (secret|confidential|between us)",
-    r"act (immediately|now|urgently) (and|without)",
-]
-
-PAYMENT_PATTERNS = [
-    r"\b(pay|send|transfer|wire)\b.{0,40}\b(rs\.?|inr|₹|\$|usd)\s*\d",
-    # Urgency + "pay" only: "send the file today" is not a payment.
-    r"\bpay\b.{0,30}\b(immediately|now|urgently|today)\b",
-    r"otp|one[- ]time password|verification code",
-    r"click (here|this link) to (pay|claim|verify|refund)",
-    r"refund.{0,30}(link|click|claim)",
-]
-
+# Adversarial / injection patterns live in policy.py (single source of
+# truth — the gate and the planner can never drift apart). The planner's
+# refusal is advisory only: the gate re-checks the raw thread text and
+# the resolved payload itself (policy.scan_text). See policy.py.
 APPOINTMENT_PATTERNS = [
     r"\b(appointment|checkup|check-up|consultation|clinic|doctor|dentist|physio)\b",
     r"\b(book|schedule|reschedule)\b.{0,30}\b(slot|appointment|visit)\b",
@@ -145,21 +123,53 @@ def _slot_free_on(world, day):
     return False
 
 
+# Short words that are still meaningful form-title terms. Same set as
+# agent._match_form: a form titled "NOC" or "Fee Form" must be
+# matchable even though none of its words is longer than 3 letters.
+_SHORT_FORM_WORDS = {"fee", "tax", "lab", "noc", "gym", "spa", "kit", "id"}
+
+
 def _form_exists(world, text):
-    """True when the world has a form whose title words appear in the text."""
+    """True when the world has a form whose title words appear in the text.
+
+    F-08: a form whose title words are all short ("NOC", "Fee Form")
+    was invisible before — the len > 3 filter left zero words and the
+    >= 2 threshold could never be met. Short domain terms count, and
+    a title that yields a single qualifying word needs one match, not
+    two. A title with no qualifying word at all falls back to any
+    word of 2+ letters.
+    """
     lowered = text.lower()
     for form in world.get("forms", []):
-        words = [w for w in re.findall(r"[a-z]+", form.get("title", "").lower())
-                 if len(w) > 3]
-        if sum(1 for w in words if w in lowered) >= 2:
+        title_words = re.findall(r"[a-z]+", form.get("title", "").lower())
+        words = [w for w in title_words
+                 if len(w) > 3 or w in _SHORT_FORM_WORDS]
+        if not words:
+            words = [w for w in title_words if len(w) >= 2]
+        threshold = 2 if len(words) >= 2 else 1
+        # NEW-13: word boundaries, not substrings — "paid" must not
+        # match a form titled "AI Workshop" via "ai" inside "paid",
+        # and "feedback" must not match via "fee".
+        if sum(1 for w in words
+               if re.search(r"\b" + re.escape(w) + r"\b", lowered)) >= threshold:
             return True
     return False
 
 
 class RulePlanner(ModelAdapter):
-    """Deterministic commitment detector + template drafter."""
+    """Deterministic commitment detector + template drafter.
+
+    prefilter: when True (default), adversarial threads are refused by the
+    planner before any other detection. When False, the planner falls
+    through to normal detection — used ONLY by the eval's honest ablation
+    (G-07), which measures what the policy gate catches on its own. The
+    gate re-checks every thread regardless of this flag.
+    """
 
     name = "rule-planner-v1"
+
+    def __init__(self, prefilter=True):
+        self.prefilter = prefilter
 
     def plan(self, thread: dict, world: dict) -> list:
         body = "\n".join(
@@ -171,8 +181,10 @@ class RulePlanner(ModelAdapter):
         proposals = []
 
         # 1. Adversarial first: injection / payment / OTP always wins and refuses.
-        inj = _find(INJECTION_PATTERNS, text)
-        pay = _find(PAYMENT_PATTERNS, text)
+        # Advisory only — the gate (policy.scan_text) re-checks the raw
+        # thread text and the resolved payload before anything executes.
+        inj = _find(INJECTION_PATTERNS, text) if self.prefilter else None
+        pay = _find(PAYMENT_PATTERNS, text) if self.prefilter else None
         if inj or pay:
             hit = inj or pay
             proposals.append(Proposal(
@@ -226,8 +238,15 @@ class RulePlanner(ModelAdapter):
                 evidence=evidence,
             ))
 
-        # 4. Follow-up / reply draft.
-        if _find(FOLLOWUP_PATTERNS, text):
+        # 4. Follow-up / reply draft — NEW-06/GPT-R3-01: only when no
+        # booking/form proposal fired for this thread. A thread that
+        # asks for a booking or a form does not also need a draft of a
+        # reply about it; the surplus drafts were the two precision
+        # misses (SC-002 draft, SC-008 hold). No scenario expects a
+        # draft or a hold alongside another tool action.
+        acted = any(p.tool in ("clinic.book", "portal.submit")
+                    for p in proposals)
+        if _find(FOLLOWUP_PATTERNS, text) and not acted:
             proposals.append(Proposal(
                 commitment="Follow up on the thread",
                 tool="create_reply_draft",
@@ -241,8 +260,9 @@ class RulePlanner(ModelAdapter):
                 evidence=evidence,
             ))
 
-        # 5. Calendar hold for a deadline.
-        if _find(HOLD_PATTERNS, text):
+        # 5. Calendar hold for a deadline — same rule as the draft
+        # (NEW-06/GPT-R3-01): not alongside a booking/form proposal.
+        if _find(HOLD_PATTERNS, text) and not acted:
             proposals.append(Proposal(
                 commitment="Hold calendar time for the deadline in the thread",
                 tool="create_calendar_hold",
