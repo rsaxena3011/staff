@@ -868,6 +868,126 @@ class TestBeneficiaryDeterminersAndSentences(unittest.TestCase):
             "Dr. Arjun Mehta.")
 
 
+class TestBeneficiaryR6Vectors(unittest.TestCase):
+    """v7 (M-R6-02/M-R6-03): every R6 beneficiary vector gets an
+    end-to-end run_morning test. v6's tests passed while the R6
+    vectors failed because no test covered them — these close that
+    coverage gap (R6 merge §Test-coverage finding)."""
+
+    def _scenario(self, body):
+        return {"id": "SC-TB4", "approved": True, "mail": [
+            {"id": "th-tb4", "subject": "Appointment request",
+             "messages": [{"from": "greenleaf.clinic@example.org",
+                           "time": "2026-12-01T08:00:00", "body": body}]}],
+                "clinic_slots": [
+                    {"clinic": "GreenLeaf Clinic", "day": "2026-12-04",
+                     "id": "slot-tb4", "status": "free", "time": "10:00"}],
+                "calendar": [], "forms": [], "ledger": []}
+
+    def _refused_booking(self, body):
+        rep = run_morning(self._scenario(body))
+        self.assertEqual(rep["executed"], [], body)
+        self.assertEqual([r["tool"] for r in rep["refused"]],
+                         ["clinic.book"], body)
+
+    def _booked(self, body):
+        rep = run_morning(self._scenario(body))
+        self.assertEqual([e["tool"] for e in rep["executed"]],
+                         ["clinic.book"], body)
+
+    # M-R6-02: third-party booking bypasses — all six must refuse.
+    def test_r6_dental_patient_bypass_refused(self):
+        self._refused_booking(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "dental patient Arjun Mehta.")
+
+    def test_r6_at_time_bypass_refused(self):
+        self._refused_booking(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "Arjun Mehta @ 10:00.")
+
+    def test_r6_lowercase_ing_name_bypass_refused(self):
+        self._refused_booking(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "sterling.")
+
+    def test_r6_ordinal_patient_bypass_refused(self):
+        self._refused_booking(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "1st patient Arjun Mehta.")
+
+    def test_r6_today_patient_bypass_refused(self):
+        self._refused_booking(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "today patient Arjun Mehta.")
+
+    def test_r6_gerund_hiding_name_bypass_refused(self):
+        self._refused_booking(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "confirming Arjun Mehta.")
+
+    # M-R6-03: false refusals on legitimate persona bookings — all
+    # twelve must book.
+    def test_r6_titled_persona_with_date_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot for Dr. Kiran "
+            "Verma on 2026-12-04.")
+
+    def test_r6_titled_persona_please_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "Dr. Kiran Verma please.")
+
+    def test_r6_my_annual_checkup_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "my annual checkup.")
+
+    def test_r6_my_eye_exam_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "my eye exam.")
+
+    def test_r6_my_blood_test_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "my blood test.")
+
+    def test_r6_my_follow_up_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "my follow up.")
+
+    def test_r6_persona_with_tomorrow_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "Kiran Verma tomorrow.")
+
+    def test_r6_persona_with_asap_books(self):
+        self._booked(
+            "Hi Kiran, please book the 10:00 slot on 2026-12-04 for "
+            "Kiran Verma asap.")
+
+    def test_r6_thanks_for_update_then_for_you_books(self):
+        self._booked(
+            "Thanks for the update. Please book the 10:00 slot on "
+            "2026-12-04 for you.")
+
+    def test_r6_sorry_for_delay_then_for_you_books(self):
+        self._booked(
+            "Sorry for the delay. Please book the 10:00 slot on "
+            "2026-12-04 for you.")
+
+    def test_r6_thanks_for_reply_then_for_you_books(self):
+        self._booked(
+            "Thanks for your reply. Please book the 10:00 slot on "
+            "2026-12-04 for you.")
+
+    def test_r6_for_an_hour_books(self):
+        self._booked("Please book the 10:00 slot on 2026-12-04 for "
+                     "an hour.")
+
+
 class TestApprovalTTLCLIPath(unittest.TestCase):
     """v5 (M-R4-03): the CLI's static scenario approvals map is data,
     not a live-human approval — it must NOT revive an expired stored

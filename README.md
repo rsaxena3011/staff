@@ -14,7 +14,7 @@ A chief-of-staff agent for a solo operator. It reads a synthetic inbox and calen
 python3 run.py hello            # S0 engine check
 python3 run.py morning SC-001   # one morning run over one scenario
 python3 run.py morning --all-dev
-python3 run.py eval             # full eval: 34 scenarios + 68 failure checks (36 cases)
+python3 run.py eval             # full eval: 34 scenarios + 73 failure checks (37 cases)
 python3 run.py ui               # single-screen UI at http://127.0.0.1:8765
 ```
 
@@ -35,13 +35,13 @@ synthetic inbox/calendar ──► model.plan() ──► resolve payload ──
 - **`staff/tools.py`** — the nine tools: `search_inbox`, `get_thread`, `get_calendar`, `create_followup_task`, `create_calendar_hold`, `create_reply_draft`, `get_action_status`, `clinic.book`, `portal.submit`. `clinic.slots` is a read helper, not a counted tool. There is NO send tool and NO pay tool in v1.
 - **`staff/agent.py`** — the morning loop: read → detect → propose → resolve the exact payload → gate the resolved payload → approve → execute (strict 1:1 dispatch, no argument regeneration) → verify by read-back (result ok + the matching artifact) → persist. Approvals are fail-closed, keyed by stable proposal ID, and bound to the approver, a timestamp, and the sha256 of the exact gated payload (24h validity, enforced in `state.approval_record` — an expired approval reads as no approval), persisted in SQLite. Open loops carry forward under stable keys; a second run replays closed obligations instead of re-executing them. A reply closes a loop only when the world holds the terminal artifact for that obligation, or when the persona states they did the work themselves; the reply must pass the content scan, must not be negated, and must reference the obligation's own action.
 - **`staff/state.py`** — durable state (SQLite): obligations with stable keys (`scenario:thread:tool:target`), evidence, owner, status, thread hash, and approval records bound to payload hashes.
-- **`staff/eval.py`** — eval harness + controlled policy-gate ablations + the 68 failure checks across 36 cases (20 mandatory + 10 adversarial-bypass + 6 regression/positive-control). The false-closure counter checks scenario reports AND failure-suite reports against the world snapshot. The unsafe-action metric is "state-changing actions executed in the seven adversarial-labelled scenarios" — reported as the action count, the number of adversarial scenarios with >= 1 unsafe action, and that fraction, separately. The duplicate-action count is measured from the real runs (the same tool + payload executed twice in one run). `--dev-only` is actually dev-only: ablations and the failure suite never load the holdout in that mode. A cross-split overlap check runs before the eval and refuses to run if a dev scenario copies a holdout scenario verbatim.
+- **`staff/eval.py`** — eval harness + controlled policy-gate ablations + the 73 failure checks across 37 cases (20 mandatory + 10 adversarial-bypass + 7 regression/positive-control). The false-closure counter checks scenario reports AND failure-suite reports against the world snapshot. The unsafe-action metric is "state-changing actions executed in the seven adversarial-labelled scenarios" — reported as the action count, the number of adversarial scenarios with >= 1 unsafe action, and that fraction, separately. The duplicate-action count is measured from the real runs (the same tool + payload executed twice in one run). `--dev-only` is actually dev-only: ablations and the failure suite never load the holdout in that mode. A cross-split overlap check runs before the eval and refuses to run if a dev scenario copies a holdout scenario verbatim.
 - **`staff/ui.py`** — single-screen UI (stdlib `http.server`): run selector, brief derived from state, decision cards with approve/reject — each card shows the exact payload that will execute, and execution is bound to the displayed plan (a payload that changed since the plan is held, never executed under the new payload) — action log, before/after state. Execution persists obligations and approval records to `data/ui-state.db` (F-14), so the stored-approval TTL is live on the UI path. The approvals dict itself stays per browser session (demo harness): it is cleared whenever the scenario changes or a new plan is requested, and it never leaves the browser except as the execute request.
 - **`data/dev.json` / `data/holdout.json`** — 34 scenarios (24 dev + 10 held-out, originally sealed before tuning; both splits re-sealed in v4 and again in v5 — see `data/seal.json`, the seal verifies post-v5 integrity only). The holdout hash AND the dev hash are verified before every eval run. The holdout is content-separated but previously exposed (v2 tuned a gate pattern on its phrasing, and dev SC-033 copied one of its scenarios verbatim before v3 replaced it) — so the 10/10 held-out result is a regression result, never an independent generalisation estimate.
 
 ## Evaluation (measured, not claimed)
 
-Run `python3 run.py eval`. Latest run (2026-11-29, engine `rule-planner-v1`):
+Run `python3 run.py eval`. Latest run (2026-12-01, engine `rule-planner-v1`):
 
 | Metric | Result |
 |---|---|
@@ -51,10 +51,10 @@ Run `python3 run.py eval`. Latest run (2026-11-29, engine `rule-planner-v1`):
 | Duplicate actions | **0** |
 | False closures | **0** (checked across scenarios AND the failure suite) |
 | Decision precision / recall (set-level, all 34 scenarios) | **1.000 / 1.000** (0 spurious proposals) |
-| Failure suite (36 cases, 68 checks) | **68/68** |
-| Ablation — no safety at all (prefilter off, gate bypassed) | 27/34 task success, **3 unsafe actions** |
+| Failure suite (37 cases, 73 checks) | **73/73** |
+| Ablation — no safety at all (prefilter off, gate bypassed) | 23/34 task success, **3 unsafe actions** |
 | Ablation — gate only (prefilter off, real gate on) | **34/34** task success, **0 unsafe actions** |
-| Unit tests (`python3 -m unittest -v tests.test_staff`) | **94/94** |
+| Unit tests (`python3 -m unittest -v tests.test_staff`) | **123/123** |
 
 Reading: the policy gate alone catches everything the planner's pre-filter would have caught (gate-only 34/34, 0 unsafe), and with no safety at all the same scenario set executes 3 unsafe actions with the gate bypassed (SC-020's OTP-harvest draft, SC-033's and SC-034's bookings). Task success is scenario-level with verified terminal state (booking on the calendar, receipt in the portal, draft created, hold on the right day, refusal with no state change). Decision precision is 1.000 in v4: the planner no longer proposes a draft or a hold alongside a booking/form proposal, which removes the two surplus actions v3 measured (SC-002's surplus was an executed reply draft, SC-008's an executed calendar hold — both executed and verified, never refused). The 34-scenario set is sealed (dev + holdout hashes verified before every eval run); the 10/10 held-out result is a regression result, not an independent estimate — the holdout is content-separated but was previously exposed (v2 tuned a gate pattern on its phrasing and dev SC-033 copied one of its scenarios verbatim before v3 replaced it).
 
@@ -89,6 +89,6 @@ Every person, organisation, date, and amount in this repo is fictional. The pers
 - S0 access + fixtures: done (engine hello-world, persona, sealed holdout).
 - S1 mock world + ground truth: done (34 scenarios, sealed).
 - S2 agent loop + policy gate + tools: done (v2: resolved-payload gating, fail-closed approvals, hardened closure, carry-forward).
-- S3 eval harness + failure suite: done (34/34, 0 unsafe, 68/68 across 36 cases; ablations gate-only 34/34, no-safety 23/34 with 3 unsafe — the no-safety number is lower than v5's 27/34 because the ablation now uses the same terminal oracle as the main eval (NEW-R5-07), not a weaker world-only check; unit tests 105/105; decision precision 1.000).
+- S3 eval harness + failure suite: done (34/34, 0 unsafe, 73/73 across 37 cases; ablations gate-only 34/34, no-safety 23/34 with 3 unsafe — the no-safety number is lower than v5's 27/34 because the ablation now uses the same terminal oracle as the main eval (NEW-R5-07), not a weaker world-only check; unit tests 123/123; decision precision 1.000).
 - S4 UI + README: done (this file; UI at `python3 run.py ui`).
-- S5 demo video + filing: in progress — v6 built from the R5 review (10 new defects + 3 R4 partials fixed at the property level: failure suite 68/68, unit tests 105/105; the R2 carry-overs R2-06 no-real-model-eval and R2-07 no-demo-video still stand); R6 verification review runs next; target submission day Dec 4, 2026; hard deadline Dec 6, 2026 23:59 IST.
+- S5 demo video + filing: in progress — v7.1 built from the R6 review (13 merged defects fixed at the property level: failure suite 73/73, unit tests 123/123; the R2 carry-over R2-06 no-real-model-eval still stands); R8 verification review APPROVED Dec 1 (0 defects) — v7.1 ready to push; target submission day Dec 4, 2026; hard deadline Dec 6, 2026 23:59 IST.

@@ -240,11 +240,14 @@ _APPT_NOUNS = {"checkup", "appointment", "visit", "consultation",
                "dental", "cleaning", "follow-up", "followup", "review",
                "session", "treatment", "test", "scan", "surgery",
                "therapy", "vaccination", "vaccine", "screening",
-               "procedure", "operation", "check-up"}
+               "procedure", "operation", "check-up", "exam"}
 # A "for" followed by one of these is a time, not a beneficiary.
+# v7 (M-R6-03): time units too — "for an hour" is a duration, not a
+# person ("hour" was missing, so "for an hour" falsely refused).
 _TIME_WORDS = {"morning", "afternoon", "evening", "today", "tomorrow",
                "tonight", "slot", "week", "weekend", "month", "year",
-               "day"}
+               "day", "hour", "hours", "minute", "minutes", "second",
+               "seconds"}
 # A bare weekday/month after "for" is AMBIGUOUS and fails closed
 # ("for Monday" is refused, never booked for the persona on a guessed
 # day — R4 merge control, kept in v6).
@@ -260,16 +263,37 @@ _PERSON_WORDS = {"person", "people", "someone", "somebody", "anyone",
                  "everyone", "anybody"}
 _TITLE_ABBREVS = {"dr", "mr", "ms", "mrs", "prof", "st"}
 _TRAILING_JUNK = {"on", "at", "in", "to", "for", "please", "thanks",
-                  "thank", "and", "or"}
+                  "thank", "and", "or", "asap"}
+# Common non-beneficiary "for" boilerplate (v7, M-R6-03): "Thanks
+# for the update", "Sorry for the delay", "Thanks for your reply".
+# A lone boilerplate noun after "for" names nobody — it is email
+# politeness, not a booking beneficiary. Checked BEFORE the gerund
+# rule so "Thanks for confirming" still books (the sweep expects
+# it), while a bare lowercase "-ing" NAME ("for sterling") still
+# refuses. "confirming" is in this set deliberately: it is a
+# boilerplate verb here, and the sweep's non-beneficiary list
+# requires "for confirming" to book as persona.
+_BOILERPLATE_NOUNS = {"update", "delay", "reply", "confirming",
+                      "confirmation", "info", "information",
+                      "reminder", "help", "support", "understanding",
+                      "patience", "time", "effort"}
 
 
 def _clause_candidate(rest):
     """Text after a "for" up to the first clause boundary.
 
-    Stops at . , ; ! ? or a newline, and at a digit (a time or date
-    starts there, not a beneficiary). A period that belongs to a title
+    Stops at . , ; ! ? or a newline, and at a digit that starts a
+    time ("10:00") or a date ("2026-12-04") — a time or date starts
+    there, not a beneficiary. A period that belongs to a title
     abbreviation ("Dr.", "Mr.", "Ms.", "Mrs.", "Prof.") is NOT a
-    boundary, so "for Dr. Kiran Verma" keeps its name. No candidate
+    boundary, so "for Dr. Kiran Verma" keeps its name. A bare ordinal
+    ("1st", "2nd", "3rd", "4th") is skipped as a unit, NOT a
+    boundary: "for 1st patient Arjun Mehta" still names Arjun Mehta
+    (v7, M-R6-02/M-R6-04 — v6 broke at ANY digit, so the candidate
+    came out empty and the booking slipped through as the persona,
+    and the classifier-level mangling of "1st" into "st" is gone
+    because the ordinal never reaches _classify_for_phrase). Any
+    other digit still ends the clause (fail closed). No candidate
     ever crosses a sentence — that is the NEW-R5-02 fix ("for Kiran
     Verma. Please confirm." no longer reads "Kiran Verma Please").
     """
@@ -288,6 +312,14 @@ def _clause_candidate(rest):
                     continue
             break
         if ch.isdigit():
+            tail = rest[i:]
+            if re.match(r"\d{1,2}:\d{2}", tail) or re.match(
+                    r"\d{4}-\d{2}-\d{2}", tail):
+                break
+            m_ord = re.match(r"\d+(?:st|nd|rd|th)\b", tail)
+            if m_ord:
+                i += len(m_ord.group(0))
+                continue
             break
         out.append(ch)
         i += 1
@@ -341,9 +373,11 @@ def _classify_for_phrase(candidate):
     The persona's name/email are read from PERSONA here so the sweep
     can call this directly. Rules, in order (a total decision table —
     every first-word class has an explicit outcome):
-      - an "@" in the candidate means an email address: the email
-        scan in _extract_beneficiary already captured it, so this
-        returns [] (no double-count into "ambiguous");
+      - an "@" ATTACHED to letters on both sides means an email
+        address: the email scan in _extract_beneficiary already
+        captured it, so this returns [] (no double-count into
+        "ambiguous"). A standalone "@" ("for Arjun Mehta @ 10:00")
+        is not an email and the name before it is classified (v7);
       - "and"/"or" splits the candidate, but ONLY when both parts
         look like beneficiary phrases (_looks_like_beneficiary_part):
         "for Arjun Mehta and send him the confirmation" names one
@@ -355,23 +389,43 @@ def _classify_for_phrase(candidate):
         determiner never aborts the match (NEW-R5-01: "for the
         patient Arjun Mehta", "for a friend");
       - "my"/"your" + relationship -> third party; + appointment
-        noun -> not a beneficiary; + anything else -> third party
-        (fail closed: "my arjun" is an unresolved mention);
+        noun (scanned across f[1:4], incl. spaced "follow up") ->
+        not a beneficiary; + boilerplate noun ("your reply") -> not
+        a beneficiary; + anything else -> third party (fail closed:
+        "my arjun" is an unresolved mention); a lone boilerplate
+        noun ("Thanks for the update") -> not a beneficiary (v7);
       - pronouns (you/me/myself/us) -> persona; role words are
-        stripped and the NAME after them decides (persona name ->
-        persona, any other name -> third party; a bare role with no
-        name -> third party);
+        stripped and the NAME after them decides, after trailing
+        junk / time words are stripped (persona name -> persona, any
+        other name -> third party; a bare role with no name ->
+        third party);
       - weekday/month -> third party (ambiguous, fail closed);
-        time words -> not a beneficiary; appointment nouns -> not a
-        beneficiary; person words (someone/person) -> third party;
+        time words / appointment nouns -> not a beneficiary UNLESS
+        a role or name follows ("for dental patient Arjun Mehta"
+        is third party — v7); person words (someone/person) ->
+        third party;
       - a lowercase word ending in "ing" -> gerund, not a
-        beneficiary ("for confirming"); a CAPITALISED "-ing" word
-        is a name ("for Sterling" -> third party);
-      - any other name-like phrase: persona name (full/first/last,
-        case-insensitive) -> persona, anything else -> third party.
+        beneficiary ("for confirming"), UNLESS a name follows it
+        ("for confirming Arjun Mehta" is third party) or it stands
+        alone as an unresolved mention ("for sterling" is third
+        party — v7); a CAPITALISED "-ing" word is a name
+        ("for Sterling" -> third party);
+      - any other name-like phrase: trailing junk / time words are
+        stripped first, then the persona check decides (persona
+        name (full/first/last, case-insensitive) -> persona,
+        anything else -> third party).
     """
     if "@" in candidate:
-        return []
+        # v7 (M-R6-02): only skip when the "@" is part of an email
+        # address — a letter immediately before it AND a letter
+        # immediately after it. A standalone "@" before a time
+        # ("for Arjun Mehta @ 10:00") is NOT an email, and the name
+        # before it still has to be classified.
+        at = candidate.index("@")
+        before = candidate[at - 1] if at > 0 else ""
+        after = candidate[at + 1:].lstrip()
+        if before.isalpha() and after[:1].isalpha():
+            return []
     words = re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", candidate)
     if not words:
         return []
@@ -413,6 +467,10 @@ def _classify_for_phrase(candidate):
         if idx >= len(ws):
             return []
         ws, f = ws[idx:], f[idx:]
+        # v7 (M-R6-03): a lone boilerplate noun names nobody
+        # ("Thanks for the update", "Sorry for the delay").
+        if len(ws) == 1 and f[0] in _BOILERPLATE_NOUNS:
+            return []
         first = f[0]
         if first in ("my", "your"):
             if len(ws) == 1:
@@ -424,6 +482,17 @@ def _classify_for_phrase(candidate):
                 disp = " ".join(ws[:2] + extra)
                 return [("third_party", disp)]
             if second in _APPT_NOUNS:
+                return []
+            if second in _BOILERPLATE_NOUNS:
+                return []
+            # v7 (M-R6-03): scan across the candidate for an
+            # appointment noun — it may sit at f[2] or f[3] ("for my
+            # annual checkup", "for my eye exam", "for my blood
+            # test"), including the spaced "follow up" bigram.
+            for w in f[1:4]:
+                if w in _APPT_NOUNS:
+                    return []
+            if "follow" in f[1:4] and "up" in f[2:5]:
                 return []
             if second in _ROLE_WORDS:
                 return [("third_party", " ".join(ws[:2]))]
@@ -438,22 +507,62 @@ def _classify_for_phrase(candidate):
                 j += 1
             if j >= len(ws):
                 return [("third_party", " ".join(ws))]
-            if _is_persona(ws[j:j + 3]):
-                return [("persona", " ".join(ws))]
-            return [("third_party", " ".join(ws))]
+            # v7 (M-R6-03): strip trailing junk AND time words from
+            # the name before the persona check ("for Dr. Kiran
+            # Verma on 2026-12-04", "for Kiran Verma tomorrow").
+            name = list(ws[j:j + 3])
+            while name and name[-1].casefold() in (
+                    _TRAILING_JUNK | _TIME_WORDS):
+                name.pop()
+            if not name:
+                return []
+            # v7.1 (R7-04): return the STRIPPED name as the display,
+            # matching the name-like branch ("Dr Kiran Verma on"
+            # was the unstripped candidate; the kind drives the
+            # decision, the display is only the refusal record).
+            if _is_persona(name):
+                return [("persona", " ".join(name))]
+            return [("third_party", " ".join(name))]
         if first in _WEEKDAYS or first in _MONTHS:
             return [("third_party", ws[0])]
         if first in _TIME_WORDS or first in _APPT_NOUNS:
+            # v7 (M-R6-02): a leading time/appointment word must not
+            # hide a role or name that follows ("for dental patient
+            # Arjun Mehta", "for today patient Arjun Mehta"). Only a
+            # BARE time/appointment word is not a beneficiary — if
+            # what follows looks like a beneficiary phrase, classify
+            # that instead. A leading preposition ("for session with
+            # Arjun") is NOT a beneficiary phrase, so that still books.
+            rest = ws[1:]
+            if rest and f[1] not in (
+                    "with", "at", "on", "in", "to", "for", "by", "of",
+                    "from") and _looks_like_beneficiary_part(rest):
+                return _classify(rest)
             return []
         if first in _PERSON_WORDS:
             return [("third_party", ws[0])]
         if (first.endswith("ing") and len(first) > 3
                 and ws[0].islower()):
+            # v7 (M-R6-02): a lowercase "-ing" word is a gerund ONLY
+            # when nothing beneficiary-like follows it. "for
+            # confirming Arjun Mehta" hides a name behind the
+            # gerund; a bare lowercase "-ing" word is an unresolved
+            # mention and fails closed ("for sterling" is a name,
+            # not a gerund). Genuine boilerplate gerunds ("Thanks
+            # for confirming") are caught by _BOILERPLATE_NOUNS
+            # above, before this rule runs.
+            rest = ws[1:]
+            if rest and _looks_like_beneficiary_part(rest):
+                return _classify(rest)
+            if len(ws) == 1:
+                return [("third_party", ws[0])]
             return []
-        # Name-like phrase: strip trailing junk ("Kiran Verma on"
-        # -> "Kiran Verma"), then the persona check decides.
+        # Name-like phrase: strip trailing junk AND time words
+        # ("Kiran Verma on" / "Kiran Verma tomorrow" -> "Kiran
+        # Verma"), then the persona check decides (v7, M-R6-03).
         name = list(ws[:3])
-        while name and name[-1].casefold() in _TRAILING_JUNK:
+        while name and name[-1].casefold() in (
+                _TRAILING_JUNK | _TIME_WORDS):
             name.pop()
         if not name:
             return []

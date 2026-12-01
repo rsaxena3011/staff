@@ -25,15 +25,19 @@ v2 changes (R1 merge G-01, G-02, G-04, G-11, G-12):
     and window-joining of chunked splits ("o tp" / "pa ss wo rd" /
     "pass word" -> "otp" / "password"). The SAME pipeline runs over
     payload text AND field names, and the payload scan recurses into
-    nested structures. Supported obfuscation boundary (v6): splits joined
-    by whitespace or by . - _ separators, in runs of up to 4 tokens, are
-    defeated; splits using other separators (e.g. "/"), splits across
-    more than 4 tokens, and homoglyph substitution are NOT. A match in a
-    mutated variant is a heuristic hit, not semantic proof: leet decoding
-    applies to EVERY token in v6 (the v3–v5 per-token scoping rule is
-    removed — no shape rule can separate "07p" from "55N"), and the
-    identifier protection lives on the pattern side instead: "ssn" and
-    "ifsc" match only against plain (non-decoded) forms, so "55N" /
+    nested structures. Supported obfuscation boundary (v7): splits
+    joined by whitespace or by . - _ separators are defeated in
+    windows of 2-4 tokens, and in windows of 5-12 tokens when every
+    token in the window is short (<= 4 chars); the plain tier
+    (ssn/ifsc) gets the same treatment without leet decoding. Splits
+    using other separators (e.g. "/"), splits across more than 4
+    tokens, mixed single-char + long-chunk splits, and homoglyph
+    substitution are NOT defeated (see the residual gaps below).
+    A match in a mutated variant is a heuristic hit, not semantic
+    proof. Leet decoding applies to EVERY token in v6 (the v3–v5
+    per-token scoping rule is removed — no shape rule can separate
+    "07p" from "55N"), and the identifier protection lives on the
+    pattern side instead: "ssn" and "ifsc" match only against plain (non-decoded) forms, so "55N" /
     "1F5C" / "07P-441" stay AUTO while "07p" -> "otp" and "2f4" ->
     "2fa" refuse (see CREDENTIAL_PATTERNS_PLAIN_ONLY). The
     canonicalization is a STAGED pipeline over {despace, drop-article,
@@ -46,10 +50,14 @@ v2 changes (R1 merge G-01, G-02, G-04, G-11, G-12):
     is REMOVED in v6; the false positive it dodged (a decoded
     identifier join matching the "otp" prefix) is fixed at its cause —
     the trailing word boundary on the otp pattern (see
-    CREDENTIAL_PATTERNS). No accepted gap remains on the credential
-    gate: every leet/spacing/article disguise of a credential word
-    refuses, and the only tokens that stay AUTO are attested
-    identifiers whose decoded forms are never matched.
+    CREDENTIAL_PATTERNS). Disclosed residual gaps on the credential
+    gate (v7, M-R6-12 — acceptable, not filing blockers): a split
+    needing 5+ windows with a token longer than 4 chars (e.g.
+    "verif icat ion co de", policy.py _window_joins), a mixed
+    single-char + long-chunk split (e.g. "v 3 ri fi cation code"),
+    "o/t/p" and homoglyphs. The only tokens that stay AUTO besides
+    those gaps are attested identifiers whose decoded forms are
+    never matched ("55N" / "1F5C" / "07P-441").
 
 Tiers (merge §5, locked):
   AUTO    — read-only work, drafts, internal tasks, calendar holds.
@@ -207,6 +215,15 @@ def _deobfuscate(text):
     """Strip single separators between letters/digits and un-leet.
 
     "o.t.p" -> "otp", "verificati0n c0de" -> "verification code".
+    v7 (M-R6-05): separators are stripped even when a space sits
+    between the separator and the next letter ("o. t. p" -> "otp") —
+    the v6 rule required an alphanumeric on BOTH sides of the
+    separator with no space, so a separator followed by a space
+    survived and the single-char run / window joins could not see
+    past it. The strip still needs an alphanumeric on each side of
+    the separator-plus-whitespace span, so "07P-441" still decodes
+    to "otpaai" (rejected by the trailing word boundary) and dates
+    still decode to nonsense.
     Applied as an ADDITIONAL variant, never replacing the plain form,
     so "one-time password" still matches its own pattern. Spaces are
     NOT stripped: "verificati0n c0de" must stay two words, or the
@@ -234,7 +251,7 @@ def _deobfuscate(text):
     Dates decode to nonsense ("2026-12-04" -> "2o26i2oa", the v3
     value again) and match nothing.
     """
-    t = re.sub(r"(?<=[a-z0-9])[.\-_](?=[a-z0-9])", "", text)
+    t = re.sub(r"(?<=[a-z0-9])\s*[.\-_]\s*(?=[a-z0-9])", "", text)
 
     def _leet_token(m):
         return m.group(0).translate(_LEET)
@@ -424,6 +441,18 @@ def _find(patterns, text):
     return None
 
 
+def _strip_plain_separators(text):
+    """Non-leet separator strip for the plain tier (v7, M-R6-01).
+
+    Removes [.-_] between LETTERS (allowing surrounding whitespace),
+    with NO leet decoding: "s.s.n" -> "ssn", "i.f.s.c" -> "ifsc",
+    "s. s. n" -> "s s n". Restricted to letters so a digit-led
+    identifier can never be reshaped ("55N" / "1F5C" have no
+    separators and stay exactly as they are).
+    """
+    return re.sub(r"(?<=[a-z])\s*[.\-_]\s*(?=[a-z])", "", text)
+
+
 def _plain_variants(text):
     """Forms WITHOUT leet decoding: normalize, despace, drop-article.
 
@@ -432,9 +461,25 @@ def _plain_variants(text):
     never fire them, while a plain "Your SSN is ..." still does.
     Spacing disguises ("S S N") still match, because despace is a
     plain transform; only leet decoding is withheld.
+
+    v7 (M-R6-01): the plain tier also gets the non-leet separator
+    strip ("s.s.n" -> "ssn") and window joins over the plain and
+    separator-stripped forms ("s sn" -> "ssn", "if sc" -> "ifsc",
+    "s. sn" -> "ssn"). v6's plain tier had neither, so chunked and
+    dotted disguises of ssn/ifsc passed as AUTO — a regression
+    against v4/v5, where the same words went through the full
+    pipeline. "55N" / "1F5C" still stay AUTO: they are single
+    tokens with no separators, so no strip or join changes them.
     """
     n = _normalize(text)
-    return (n, _despace(n), _despace_drop_article(n))
+    s = _strip_plain_separators(n)
+    out = [n, _despace(n), _despace_drop_article(n),
+           s, _despace(s), _despace_drop_article(s)]
+    for base in (n, s):
+        for v in _window_joins(base):
+            if v not in out:
+                out.append(v)
+    return tuple(out)
 
 
 def _find_plain(patterns, text):

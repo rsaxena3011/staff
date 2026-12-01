@@ -82,7 +82,7 @@ HTML = """<!DOCTYPE html>
       <label for="scenario">Scenario:</label>
       <select id="scenario"></select>
       <button id="planBtn" onclick="planMorning()">Plan morning run</button>
-      <button id="evalBtn" class="secondary" onclick="runEval()">Run eval (34 scenarios + 68 checks)</button>
+      <button id="evalBtn" class="secondary" onclick="runEval()">Run eval (34 scenarios + 73 checks)</button>
       <button id="resetBtn" class="secondary" onclick="resetState()">Reset UI state</button>
     </div>
     <p class="synthetic" id="scenarioSummary"></p>
@@ -136,8 +136,36 @@ async function planMorning() {
   clearApprovals();
   const id = document.getElementById('scenario').value;
   currentScenario = id;
-  const r = await fetch('/api/plan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({scenario: id})});
+  // v7.1 (R7-06): the fetch itself can throw (server down) — catch
+  // it and show the same message card as a failed response.
+  let r;
+  try {
+    r = await fetch('/api/plan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({scenario: id})});
+  } catch (e) {
+    plan = null;
+    document.getElementById('decisions').innerHTML = '<div class="card"><p>Could not plan this scenario (network error). Check the server is running and try again.</p></div>';
+    document.getElementById('results').innerHTML = '';
+    return;
+  }
+  // v7 (M-R6-13): guard a failed /api/plan response — /api/plan
+  // returns 404 ("unknown scenario") for an unknown id, and the old
+  // code rendered plan.proposals unconditionally, throwing on
+  // undefined. Unreachable through the UI's own selector (it only
+  // lists known scenarios), so this is robustness, not a behaviour
+  // change.
+  if (!r.ok) {
+    plan = null;
+    document.getElementById('decisions').innerHTML = '<div class="card"><p>Could not plan this scenario (' + r.status + '). Pick a listed scenario and try again.</p></div>';
+    document.getElementById('results').innerHTML = '';
+    return;
+  }
   plan = await r.json();
+  if (plan.error) {
+    plan = null;
+    document.getElementById('decisions').innerHTML = '<div class="card"><p>Could not plan this scenario: ' + plan.error + '</p></div>';
+    document.getElementById('results').innerHTML = '';
+    return;
+  }
   renderDecisions();
   document.getElementById('results').innerHTML = '';
 }
@@ -273,7 +301,7 @@ async function resetState() {
 }
 
 async function runEval() {
-  document.getElementById('evalOut').innerHTML = '<div class="card"><p>Running the eval (34 scenarios + 68 checks)…</p></div>';
+  document.getElementById('evalOut').innerHTML = '<div class="card"><p>Running the eval (34 scenarios + 73 checks)…</p></div>';
   const r = await fetch('/api/eval', {method: 'POST'});
   const res = await r.json();
   const s = res.summary;

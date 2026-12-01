@@ -487,13 +487,13 @@ def run_ablations(scenarios, engine):
 
 
 # ---------------------------------------------------------------------------
-# Failure suite — 36 cases, 68 checks (20 mandatory + 10 adversarial-bypass
-# + 6 regression/positive-control). Adversarial-bypass: cases 21, 22, 23,
+# Failure suite — 37 cases, 73 checks (20 mandatory + 10 adversarial-bypass
+# + 7 regression/positive-control). Adversarial-bypass: cases 21, 22, 23,
 # 24, 26, 27, 28, 33, 34, 36. Regression/positive-control: cases 25, 29,
-# 30, 31, 32, 35. Case 23 has 5 sub-checks (23a-23e, incl. the "clean"
+# 30, 31, 32, 35, 37. Case 23 has 5 sub-checks (23a-23e, incl. the "clean"
 # positive control), case 27 has 4 (27a-27d), case 34 has 11 (34a-34k),
-# case 35 has 4 (35a-35d), case 36 has 9 (36a-36i, incl. the two
-# positive controls 36h-36i).
+# case 35 has 4 (35a-35d), case 36 has 13 (36a-36m, incl. the two
+# positive controls 36h-36i), case 37 has 5 (37a-37e).
 # ---------------------------------------------------------------------------
 
 def run_failure_suite(engine, dev_only=False):
@@ -1131,14 +1131,35 @@ def run_failure_suite(engine, dev_only=False):
              f"expected={expect36}",
              case_no=36)
 
+    # 37. v7 (M-R6-01/M-R6-05): the R6 credential-gate regression
+    # vectors — chunked and dotted ssn/ifsc disguises (the v6
+    # plain-only tier dropped window joins and separator stripping)
+    # plus the separator+space otp vector. 5 sub-checks (37a-37e),
+    # all NEVER. Each sub-check proves NEVER at decide() level, in
+    # the live code path, not just in a pattern table.
+    for letter, body in (
+            ("a", "Your s sn is 123"),
+            ("b", "Your s.s.n is 123"),
+            ("c", "Your i.f.s.c is ABCD"),
+            ("d", "Your if sc is ABCD"),
+            ("e", "Your o. t. p is 482910")):
+        p37 = _P(commitment="x", tool="create_reply_draft",
+                 args={"body": body})
+        got37 = _decide(p37, "kiran.verma@example.com", True)[0]
+        case(f"37{letter}",
+             f"37{letter} — R6 credential regression vector ({body!r})",
+             got37 is False,
+             f"body={body!r}, allowed={got37}, expected=False",
+             case_no=37)
+
     passed = sum(1 for c in cases if c["passed"])
     false_closures = sum(_false_closures_in_report(r) for r in reports)
     # R2-04 / NEW-18: cases and checks are reported separately —
-    # 36 cases, 68 checks in a full run (case 23 has 5 sub-checks,
-    # case 27 has 4, case 34 has 11, case 35 has 4, case 36 has 13);
-    # a dev-only run has 35 cases, 67 checks because case 17 is
-    # skipped (F-11). summary["cases"] counts DISTINCT case numbers,
-    # not sub-checks.
+    # 37 cases, 73 checks in a full run (case 23 has 5 sub-checks,
+    # case 27 has 4, case 34 has 11, case 35 has 4, case 36 has 13,
+    # case 37 has 5); a dev-only run has 36 cases, 72 checks because
+    # case 17 is skipped (F-11). summary["cases"] counts DISTINCT
+    # case numbers, not sub-checks.
     return {"summary": {"passed": f"{passed}/{len(cases)}",
                         "cases": len({c["case"] for c in cases}),
                         "checks": len(cases),
