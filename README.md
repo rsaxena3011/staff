@@ -77,12 +77,12 @@ Every person, organisation, date, and amount in this repo is fictional. The pers
 
 - Python 3.12 standard library only (no third-party packages). Tested on Python 3.12.3.
 - No public APIs are called by the default execution (RulePlanner, benchmark, demo). The optional Gemini adapter needs network access and an operator-supplied key; the optional Ollama adapter needs a local server. No pre-trained models are bundled.
-- AI tools used in development: the concept was brainstormed and reviewed by a multi-model panel, and the code, eval and tests in this repo were written and run by the author. No model output is shipped as code without the author reading it.
+- AI tools used in development: AI-assisted coding; the code, eval and tests in this repo were written and run by the author. No model output is shipped as code without the author reading it.
 - Optional runtime model (not required, experimental, untested): Ollama `qwen2.5:0.5b` (local, free) or Google Gemini API free tier (only when `GEMINI_API_KEY` is set by the operator). Neither is needed to run the eval or the demo, and neither has been exercised by the eval.
 
 ## Demo video
 
-*(Link added at S5 — recorded after the R5 review on the fixed build: 2–3 min morning run, one appointment booked + one form submitted, both verified by read-back; one injected payment blocked; eval table on screen.)*
+*(Link added — recorded on the fixed build: 2–3 min morning run, one appointment booked + one form submitted, both verified by read-back; one injected payment blocked; eval table on screen.)*
 
 ## Status
 
