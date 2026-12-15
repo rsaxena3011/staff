@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: staff
+    runtime: python
+    plan: free
+    buildCommand: "true"
+    startCommand: python3 run.py ui
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PYTHON_VERSION
+        value: 3.12.7
