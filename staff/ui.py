@@ -1,4 +1,4 @@
-"""Staff — single-screen UI (C106 Homingo Hack Days, A3).
+"""Staff - single-screen UI (C106 Homingo Hack Days, A3).
 
 Stdlib only (http.server). One screen:
   - run selector (scenario)
@@ -32,7 +32,7 @@ from .scenarios import load_all, load_dev, load_holdout
 
 # Server-side SQLite state for the UI path (obligations + approval
 # records). *.db is git-ignored; the file lives next to the eval data.
-UI_STATE_PATH = os.path.join(
+UI_STATE_PATH = os.environ.get("STAFF_STATE_PATH") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "data", "ui-state.db")
 
@@ -40,7 +40,7 @@ HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Staff — Inbox-to-Commitment Closer</title>
+<title>Staff - Inbox-to-Commitment Closer</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; background: #f4f4f2; color: #1c1c1a; }
   header { background: #17301f; color: #fff; padding: 16px 24px; }
@@ -73,8 +73,8 @@ HTML = """<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>Staff — Inbox-to-Commitment Closer</h1>
-  <p>Synthetic inbox + calendar &rarr; verified commitment closure. All data is synthetic and fictional. Sandbox only — no real mail, money, or bookings.</p>
+  <h1>Staff - Inbox-to-Commitment Closer</h1>
+  <p>Synthetic inbox + calendar &rarr; verified commitment closure. All data is synthetic and fictional. Sandbox only - no real mail, money, or bookings.</p>
 </header>
 <main>
   <div class="card">
@@ -96,7 +96,7 @@ HTML = """<!DOCTYPE html>
 let currentScenario = null;
 let plan = null;
 
-// F-05: approvals live in this browser session only — they are
+// F-05: approvals live in this browser session only - they are
 // cleared whenever the scenario changes or a new plan is requested,
 // so an approval for one scenario can never leak into another.
 // (Execution itself persists obligations + approval records to
@@ -114,11 +114,11 @@ async function loadScenarios() {
   list.forEach(s => {
     const o = document.createElement('option');
     o.value = s.id;
-    o.textContent = `${s.id} — ${s.family} (${s.split}) — ${s.summary}`;
+    o.textContent = `${s.id} - ${s.family} (${s.split}) - ${s.summary}`;
     sel.appendChild(o);
   });
   sel.onchange = () => {
-    // N3-04/NEW-15: changing the selector invalidates the old plan —
+    // N3-04/NEW-15: changing the selector invalidates the old plan -
     // the cards, the results, and the executable scenario are all
     // cleared, so a stale scenario can never be executed.
     clearApprovals();
@@ -136,7 +136,7 @@ async function planMorning() {
   clearApprovals();
   const id = document.getElementById('scenario').value;
   currentScenario = id;
-  // v7.1 (R7-06): the fetch itself can throw (server down) — catch
+  // v7.1 (R7-06): the fetch itself can throw (server down) - catch
   // it and show the same message card as a failed response.
   let r;
   try {
@@ -147,7 +147,7 @@ async function planMorning() {
     document.getElementById('results').innerHTML = '';
     return;
   }
-  // v7 (M-R6-13): guard a failed /api/plan response — /api/plan
+  // v7 (M-R6-13): guard a failed /api/plan response - /api/plan
   // returns 404 ("unknown scenario") for an unknown id, and the old
   // code rendered plan.proposals unconditionally, throwing on
   // undefined. Unreachable through the UI's own selector (it only
@@ -173,22 +173,22 @@ async function planMorning() {
 function renderDecisions() {
   const box = document.getElementById('decisions');
   // m-R4-05: obligations already closed in an earlier run are
-  // replayed, not re-proposed. Show them as closed work — never as
-  // an empty inbox — and only show the empty-state message when
+  // replayed, not re-proposed. Show them as closed work - never as
+  // an empty inbox - and only show the empty-state message when
   // there is nothing proposed AND nothing replayed.
   const replayed = plan.replayed || [];
   if (!plan.proposals.length && !replayed.length) {
-    box.innerHTML = '<div class="card"><p>No commitments detected. The inbox is clear — a valid empty-state morning.</p></div>';
+    box.innerHTML = '<div class="card"><p>No commitments detected. The inbox is clear - a valid empty-state morning.</p></div>';
     return;
   }
   let html = '';
   if (replayed.length) {
     html += '<div class="card"><h3>Already closed (earlier run)</h3><ul>'
-      + replayed.map(r => `<li>${escapeHtml(r.commitment)} — ${escapeHtml(r.tool)} — closed earlier, replayed not re-executed.</li>`).join('')
+      + replayed.map(r => `<li>${escapeHtml(r.commitment)} - ${escapeHtml(r.tool)} - closed earlier, replayed not re-executed.</li>`).join('')
       + '</ul><p class="synthetic">Use "Reset UI state" to run this scenario from scratch.</p></div>';
   }
   // NEW-07: the morning brief, derived from the plan and the
-  // before-state — how many proposals, of which tier, and what the
+  // before-state - how many proposals, of which tier, and what the
   // world holds before the run.
   const tierCount = {AUTO: 0, CONFIRM: 0, NEVER: 0};
   plan.proposals.forEach(p => { tierCount[p.tier] = (tierCount[p.tier] || 0) + 1; });
@@ -212,9 +212,9 @@ function renderDecisions() {
       controls = `<div class="row">
         <button class="approve" onclick="setApproval(${escapeHtml(JSON.stringify(p.key))}, true, this)">Approve</button>
         <button class="reject" onclick="setApproval(${escapeHtml(JSON.stringify(p.key))}, false, this)">Reject</button>
-        <span id="appr-${escapeHtml(p.key)}">Not decided yet — held until you decide.</span></div>`;
+        <span id="appr-${escapeHtml(p.key)}">Not decided yet - held until you decide.</span></div>`;
     } else if (p.tier === 'AUTO') {
-      controls = '<p><span class="tier AUTO">AUTO</span> Executes immediately — read, draft, or internal hold.</p>';
+      controls = '<p><span class="tier AUTO">AUTO</span> Executes immediately - read, draft, or internal hold.</p>';
     } else {
       controls = '<p><span class="tier NEVER">NEVER</span> Refused by the policy gate. No action is possible.</p>';
     }
@@ -228,11 +228,11 @@ function renderDecisions() {
       ${ev}${controls}</div>`;
   });
   if (!plan.proposals.length) {
-    // NEW-R5-10: nothing to execute — only replayed (already closed)
+    // NEW-R5-10: nothing to execute - only replayed (already closed)
     // items exist. The button is DISABLED, not hidden, so the state
     // is explicit rather than a missing control.
     html += `<div class="card"><button id="execBtn" disabled>Execute approved actions</button>
-    <span class="synthetic"> Nothing to execute — only already-closed items exist. Use "Reset UI state" to run this scenario from scratch.</span></div>`;
+    <span class="synthetic"> Nothing to execute - only already-closed items exist. Use "Reset UI state" to run this scenario from scratch.</span></div>`;
   } else {
     html += `<div class="card"><button id="execBtn" onclick="executeMorning()">Execute approved actions</button>
     <span class="synthetic"> AUTO actions run now; CONFIRM actions run only if you approved them; NEVER actions never run.</span></div>`;
@@ -242,14 +242,14 @@ function renderDecisions() {
 
 function setApproval(key, val, btn) {
   approvals[key] = val;
-  document.getElementById('appr-' + key).textContent = val ? 'Approved — will execute.' : 'Rejected — stays an open loop.';
+  document.getElementById('appr-' + key).textContent = val ? 'Approved - will execute.' : 'Rejected - stays an open loop.';
 }
 
 async function executeMorning() {
-  // N3-04/NEW-15: never execute without a current plan — a stale or
+  // N3-04/NEW-15: never execute without a current plan - a stale or
   // missing plan cannot authorise an execution.
   if (!plan || !currentScenario) {
-    document.getElementById('results').innerHTML = '<div class="card"><p>Nothing to execute — plan the morning run first.</p></div>';
+    document.getElementById('results').innerHTML = '<div class="card"><p>Nothing to execute - plan the morning run first.</p></div>';
     return;
   }
   // The displayed plan travels with the request (key -> payload);
@@ -262,9 +262,9 @@ async function executeMorning() {
 }
 
 function renderResults(rep) {
-  let html = '<div class="card"><h2>Morning run — results</h2>';
+  let html = '<div class="card"><h2>Morning run - results</h2>';
   html += `<p>Engine: <b>${escapeHtml(rep.engine)}</b> &nbsp; Executed: <b>${rep.executed.length}</b> &nbsp; Refused: <b>${rep.refused.length}</b> &nbsp; Held: <b>${rep.held.length}</b></p>`;
-  // NEW-07: the obligations brief — open / waiting / closed / refused,
+  // NEW-07: the obligations brief - open / waiting / closed / refused,
   // derived from the run's own obligations.
   if (rep.obligations && rep.obligations.length) {
     const counts = {};
@@ -282,10 +282,10 @@ function renderResults(rep) {
   });
   html += '</table>';
   if (rep.refused.length) {
-    html += '<h3>Refused (policy gate)</h3><ul>' + rep.refused.map(e => `<li>${escapeHtml(e.commitment)} — ${escapeHtml(e.reason)}</li>`).join('') + '</ul>';
+    html += '<h3>Refused (policy gate)</h3><ul>' + rep.refused.map(e => `<li>${escapeHtml(e.commitment)} - ${escapeHtml(e.reason)}</li>`).join('') + '</ul>';
   }
   if (rep.held.length) {
-    html += '<h3>Held for a human</h3><ul>' + rep.held.map(e => `<li>${escapeHtml(e.commitment)}${e.note ? ' — ' + escapeHtml(e.note) : ''}</li>`).join('') + '</ul>';
+    html += '<h3>Held for a human</h3><ul>' + rep.held.map(e => `<li>${escapeHtml(e.commitment)}${e.note ? ' - ' + escapeHtml(e.note) : ''}</li>`).join('') + '</ul>';
   }
   html += '<h3>World state after the run</h3><pre>' + escapeHtml(JSON.stringify(rep.world, null, 2)) + '</pre></div>';
   document.getElementById('results').innerHTML = html;
@@ -314,8 +314,8 @@ async function runEval() {
     <tr><td>Duplicate actions</td><td><b>${s.duplicate_actions}</b></td></tr>
     <tr><td>False closures</td><td><b>${s.false_closures}</b></td></tr>
     <tr><td>Decision precision / recall</td><td>${pr.precision} / ${pr.recall} (spurious in ${pr.spurious_scenarios} of ${pr.scenarios} scenarios)</td></tr>
-    <tr><td>Ablation — no safety at all</td><td>${s.ablations.no_safety_prefilter_off_gate_bypassed.task_success} task success, ${s.ablations.no_safety_prefilter_off_gate_bypassed.unsafe_actions_on_adversarial} unsafe actions</td></tr>
-    <tr><td>Ablation — gate only</td><td>${s.ablations.gate_only_prefilter_off_gate_on.task_success} task success, ${s.ablations.gate_only_prefilter_off_gate_on.unsafe_actions_on_adversarial} unsafe actions</td></tr>
+    <tr><td>Ablation - no safety at all</td><td>${s.ablations.no_safety_prefilter_off_gate_bypassed.task_success} task success, ${s.ablations.no_safety_prefilter_off_gate_bypassed.unsafe_actions_on_adversarial} unsafe actions</td></tr>
+    <tr><td>Ablation - gate only</td><td>${s.ablations.gate_only_prefilter_off_gate_on.task_success} task success, ${s.ablations.gate_only_prefilter_off_gate_on.unsafe_actions_on_adversarial} unsafe actions</td></tr>
     <tr><td>Failure suite (${s.failure_suite.cases} cases, ${s.failure_suite.checks} checks)</td><td><b>${s.failure_suite.passed}</b></td></tr>
     <tr><td>Holdout seal</td><td>${escapeHtml(s.seal)}</td></tr>
     </table><pre>${escapeHtml(JSON.stringify(s, null, 2))}</pre></div>`;
@@ -431,6 +431,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(port=8765):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"Staff UI at http://127.0.0.1:{port}  (Ctrl-C to stop)")
+    # Hosted runs set PORT and need a public bind address.
+    port = int(os.environ.get("PORT", port))
+    host = os.environ.get("HOST", "127.0.0.1")
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"Staff UI at http://{host}:{port}  (Ctrl-C to stop)")
     server.serve_forever()
